@@ -1,0 +1,18 @@
+[project]
+name = "drone-vehicle-tracking"
+version = "0.2.0"
+description = "Vehicle detection and multi-object tracking in drone footage, evaluated on VisDrone-MOT"
+readme = "README.md"
+license = "AGPL-3.0-only"
+requires-python = ">=3.10"
+
+[tool.ruff]
+line-length = 130
+target-version = "py310"
+extend-exclude = ["data", "results", "runs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,8 @@
+# Lightweight set for linting and the unit tests (no torch, no ultralytics)
+numpy>=1.26
+opencv-python-headless>=4.9
+pandas>=2.0
+scipy>=1.11
+pillow>=10.0
+pytest>=8.0
+ruff>=0.6

@@ -96,7 +96,7 @@ def main() -> None:
     parser.add_argument("--seq", nargs="*", help="Only these sequences (default: all)")
     parser.add_argument("--model", default="yolo11s.pt", help="Any ultralytics detection model, downloaded automatically")
     parser.add_argument("--tracker", default="bytetrack.yaml", help="bytetrack.yaml or botsort.yaml")
-    parser.add_argument("--imgsz", type=int, default=1280, help="Inference size; drone footage has small objects, so larger helps")
+    parser.add_argument("--imgsz", type=int, default=1280, help="Inference size; drone footage has small objects")
     # Keep this at or below track_low_thresh (0.1) in the tracker config. Both trackers match
     # low-confidence boxes in a second step to recover vehicles; a higher detector threshold
     # would discard those boxes before the tracker ever sees them. New tracks still need

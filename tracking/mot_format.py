@@ -19,7 +19,7 @@ class MOTWriter:
         self._rows: list[str] = []
 
     def add(self, frame: int, ids: np.ndarray, boxes_xywh: np.ndarray, confs: np.ndarray) -> None:
-        for tid, (x, y, w, h), c in zip(ids, boxes_xywh, confs):
+        for tid, (x, y, w, h), c in zip(ids, boxes_xywh, confs, strict=True):
             self._rows.append(f"{frame},{int(tid)},{x:.2f},{y:.2f},{w:.2f},{h:.2f},{c:.4f},-1,-1,-1")
 
     def close(self) -> None:

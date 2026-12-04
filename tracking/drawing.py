@@ -21,12 +21,13 @@ def draw_tracks(frame: np.ndarray, boxes_xywh: np.ndarray, ids: np.ndarray, labe
     out = frame.copy()
     thickness = max(1, round(frame.shape[1] / 960))
     font_scale = 0.4 * thickness
-    for (x, y, w, h), tid in zip(boxes_xywh.astype(int), ids.astype(int)):
+    for (x, y, w, h), tid in zip(boxes_xywh.astype(int), ids.astype(int), strict=True):
         color = color_for_id(tid)
         cv2.rectangle(out, (x, y), (x + w, y + h), color, thickness)
         cv2.putText(out, str(tid), (x, max(0, y - 3)), cv2.FONT_HERSHEY_SIMPLEX, font_scale, color, thickness, cv2.LINE_AA)
     if label:
-        cv2.putText(out, label, (10, 30 * thickness), cv2.FONT_HERSHEY_SIMPLEX, 0.8 * thickness, (255, 255, 255), 2 * thickness, cv2.LINE_AA)
+        font, white = cv2.FONT_HERSHEY_SIMPLEX, (255, 255, 255)
+        cv2.putText(out, label, (10, 30 * thickness), font, 0.8 * thickness, white, 2 * thickness, cv2.LINE_AA)
     return out
 
 

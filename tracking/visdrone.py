@@ -74,10 +74,9 @@ def list_sequences(data_root: str | Path) -> list[Sequence]:
 
 def load_annotations(path: str | Path) -> np.ndarray:
     """Load an annotation file as an (N, 10) int array. Empty files give shape (0, 10)."""
-    data = np.loadtxt(path, delimiter=",", dtype=np.int64, ndmin=2)
-    if data.size == 0:
+    if Path(path).stat().st_size == 0:
         return np.zeros((0, 10), dtype=np.int64)
-    return data[:, :10]
+    return np.loadtxt(path, delimiter=",", dtype=np.int64, ndmin=2)[:, :10]
 
 
 def vehicle_ground_truth(annotations: np.ndarray) -> np.ndarray:
