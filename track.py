@@ -2,7 +2,8 @@
 
 Because the detections are fixed, differences between runs come from the tracker alone.
 Supported: every tracker in Ultralytics that works on boxes only, e.g. bytetrack.yaml,
-botsort.yaml, ocsort.yaml and deepocsort.yaml (appearance features are off, as in all runs here).
+botsort.yaml, ocsort.yaml and deepocsort.yaml. Appearance features (ReID) are off by default and
+can be switched on with a separate ReID model, e.g. --set with_reid=True model=yolo26s-reid.onnx.
 Writes results/<detections>_<tracker>/tracks/<seq>.txt in MOTChallenge format.
 
 Usage:
@@ -34,6 +35,8 @@ def make_tracker(config: str, overrides: dict):
     cfg = IterableSimpleNamespace(**cfg)
     if hasattr(TRACKER_MAP[cfg.tracker_type], "setup_predictor"):
         raise SystemExit(f"{cfg.tracker_type} needs the detector's raw output and cannot run on cached boxes")
+    if getattr(cfg, "with_reid", False) and getattr(cfg, "model", "auto") == "auto":
+        raise SystemExit("ReID with model=auto reuses the detector's features; give a ReID model, e.g. model=yolo26s-reid.onnx")
     return TRACKER_MAP[cfg.tracker_type](args=cfg), cfg
 
 
@@ -41,8 +44,9 @@ def track_sequence(seq, detections: np.ndarray, config: str, overrides: dict, ou
     from ultralytics.engine.results import Boxes
 
     tracker, cfg = make_tracker(config, overrides)
-    # Camera motion compensation looks at the image, everything else only at the boxes.
-    needs_image = getattr(cfg, "gmc_method", "none") not in (None, "none")
+    # Camera motion compensation and appearance features (ReID) look at the image, everything else
+    # only at the boxes.
+    needs_image = getattr(cfg, "gmc_method", "none") not in (None, "none") or getattr(cfg, "with_reid", False)
     shape = cv2.imread(str(seq.frame_paths[0])).shape[:2]
     mot = MOTWriter(out)
     for i, path in enumerate(tqdm(seq.frame_paths, desc=f"{seq.name} {Path(config).stem}", leave=False), start=1):
