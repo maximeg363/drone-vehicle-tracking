@@ -1,6 +1,6 @@
 # Drone Vehicle Tracking
 
-[![CI](https://github.com/maximeg363-crypto/drone-vehicle-tracking/actions/workflows/ci.yml/badge.svg)](https://github.com/maximeg363-crypto/drone-vehicle-tracking/actions/workflows/ci.yml)
+[![CI](https://github.com/maximeg363/drone-vehicle-tracking/actions/workflows/ci.yml/badge.svg)](https://github.com/maximeg363/drone-vehicle-tracking/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![License](https://img.shields.io/badge/license-AGPL--3.0-green)
 
