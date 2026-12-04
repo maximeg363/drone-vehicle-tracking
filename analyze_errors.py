@@ -41,9 +41,9 @@ MOTION_LABELS = ["still\n(<1 px/frame)", "slow\n(1-3 px/frame)", "fast\n(>3 px/f
 # Two categorical slots and surfaces from a palette validated for colour vision deficiencies.
 THEMES = {
     "light": {"surface": "#fcfcfb", "text": "#2b2b29", "muted": "#6b6a64", "grid": "#e4e3de",
-              "series": ["#2a78d6", "#eb6834"]},
+              "series": ["#2a78d6", "#eb6834", "#2e9e6a", "#8e5cc8"]},
     "dark": {"surface": "#1a1a19", "text": "#f0efec", "muted": "#a3a29a", "grid": "#3a3a37",
-             "series": ["#3987e5", "#d95926"]},
+             "series": ["#3987e5", "#d95926", "#35b07a", "#a77de0"]},
 }
 
 
@@ -76,7 +76,7 @@ def load_camera_motion(data_root: str) -> pd.DataFrame:
     return motion
 
 
-def grouped_bars(table: pd.DataFrame, ylabel: str, title: str, name: str, percent: bool) -> None:
+def grouped_bars(table: pd.DataFrame, ylabel: str, title: str, name: str, percent: bool, labels: list[str]) -> None:
     """One bar per run within each group, saved as <name>_light.png and <name>_dark.png."""
     runs = list(table.columns)
     x = np.arange(len(table.index))
@@ -87,7 +87,7 @@ def grouped_bars(table: pd.DataFrame, ylabel: str, title: str, name: str, percen
         ax.set_facecolor(theme["surface"])
         for i, run in enumerate(runs):
             # The surface-coloured edge leaves a thin gap between neighbouring bars.
-            ax.bar(x + (i - (len(runs) - 1) / 2) * width, table[run], width, label=run.split("_")[-1],
+            ax.bar(x + (i - (len(runs) - 1) / 2) * width, table[run], width, label=labels[i],
                    color=theme["series"][i], edgecolor=theme["surface"], linewidth=1.5, zorder=2)
         ax.set_xticks(x, table.index, color=theme["text"], fontsize=9)
         ax.set_ylabel(ylabel, color=theme["muted"], fontsize=9)
@@ -112,7 +112,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data-root", required=True, help="Split folder, e.g. data/VisDrone2019-MOT-val")
     parser.add_argument("--runs", nargs="+", required=True, help="Folder names below results/, e.g. yolo11s_bytetrack")
+    parser.add_argument("--labels", nargs="+", help="Legend label per run (default: last part of the run name)")
+    parser.add_argument("--prefix", default="", help="Prefix for the chart file names, e.g. detectors_")
     args = parser.parse_args()
+    labels = args.labels or [run.split("_")[-1] for run in args.runs]
+    if len(labels) != len(args.runs) or len(args.runs) > len(THEMES["light"]["series"]):
+        raise SystemExit("Give one label per run, at most four runs")
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     FIG_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -141,9 +146,11 @@ def main() -> None:
     print(switch_rate.round(1).assign(frames=frames), "\n")
     print("ID switches in total:", switches.groupby("run").size().to_dict())
 
-    grouped_bars(by_size, "vehicles found", f"Recall by object size (px at {INFER_SIZE})", "recall_by_size", True)
-    grouped_bars(by_occlusion, "vehicles found", "Recall by occlusion", "recall_by_occlusion", True)
-    grouped_bars(switch_rate, "ID switches per 100 frames", "ID switches by camera motion", "switches_by_motion", False)
+    p = args.prefix
+    grouped_bars(by_size, "vehicles found", f"Recall by object size (px at {INFER_SIZE})", f"{p}recall_by_size", True, labels)
+    grouped_bars(by_occlusion, "vehicles found", "Recall by occlusion", f"{p}recall_by_occlusion", True, labels)
+    grouped_bars(switch_rate, "ID switches per 100 frames", "ID switches by camera motion", f"{p}switches_by_motion", False,
+                 labels)
     print(f"\nTables in {OUT_DIR}, charts in {FIG_DIR}")
 
 
