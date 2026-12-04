@@ -6,8 +6,8 @@
 
 A drone films a busy street. Can a computer follow every single car through the video, and
 give each car a number that stays the same from the first frame to the last? This project
-measures how well current methods do that, finds out *why* they fail, and fixes the two biggest
-problems.
+measures how well current methods do that, finds out *why* they fail, fixes the biggest
+problems, and checks the result on videos that played no part in any decision.
 
 <p align="center">
   <img src="docs/figures/demo.webp" alt="Vehicles tracked in a drone video" width="800">
@@ -31,7 +31,9 @@ keeps moving.
    benchmark (drone videos where humans have drawn a box around every vehicle) and scored them
    against these human labels.
 2. Broke the errors down to find their causes: Which cars are missed? When do cars get the wrong number?
-3. Fixed the two biggest causes and measured the improvement.
+3. Fixed the biggest causes and measured the improvement.
+4. Checked everything on 16 separate test videos that were never used to choose a method or a
+   setting, so the gains are not just tuned to a handful of videos.
 
 **What I found.**
 
@@ -40,9 +42,11 @@ keeps moving.
 | The drone's own movement confuses trackers | When the camera pans, every car seems to jump. Trackers that do not correct for this lose cars. | Use a tracker that estimates the camera movement (BoT-SORT) | 55% fewer mixed up cars than ByteTrack |
 | Small cars are invisible to the detector | A 4K frame is shrunk to a third before detection, so distant cars shrink to a few pixels. | Cut the frame into tiles and enlarge each tile (*tiled inference*) | In the 4K video, found cars rise from 27% to 51% |
 | The detector has never seen a car from above | From street level, cars look very different than from the roof. | Retrain the detector on 6,471 drone images (*fine-tuning*) | In the video filmed straight down, found cars rise from 18% to 94% |
+| The better detector starts too many false tracks | It also sees many uncertain things, and each one can start a new, short lived track. | Only start a new track when the detector is at least 60% sure (instead of 25%) | ID switches drop from 195 to 42 |
 
-Together, the share of vehicles found rises from 55% to 77%, and the overall tracking score
-(HOTA, see below) from 50.8 to 54.3.
+Together, the overall tracking score (HOTA, see below) rises from 50.8 to 57.9 on the videos
+used during development. On the 16 unseen test videos it rises from 55.4 to 61.1, and the share
+of frames in which each vehicle keeps its correct ID (IDF1) from 70.4 to 79.4.
 
 <table>
   <tr>
@@ -59,7 +63,7 @@ flowchart LR
     B --> C["<b>Tracker</b><br/>links boxes over time,<br/>gives each car an ID"]
     C --> D["<b>Evaluation</b><br/>compare with the<br/>human labels"]
     D --> E["<b>Error analysis</b><br/>which cars are missed,<br/>when IDs switch"]
-    E -. "fixes: tiling, fine-tuning" .-> B
+    E -. "fixes: tiling, fine-tuning,<br/>tracker settings" .-> B
 ```
 
 The detector is the slow part, so its boxes are saved once and every tracker then runs on exactly
@@ -82,24 +86,37 @@ run takes seconds instead of minutes.
 | **GMC** | Global motion compensation: estimating how the whole image moved between two frames, so the tracker can subtract the camera's movement. |
 | **COCO** | A large photo dataset of everyday scenes. Standard YOLO models are trained on it. |
 | **Fine-tuning** | Continuing to train an existing model on new, more specific images. |
+| **ReID** | Re-identification: describing what a vehicle looks like, so the tracker can recognize it again after it was hidden. |
+| **Validation / test split** | The validation videos are used while developing (to compare ideas and pick settings). The test videos are only used at the end, to check that the result holds on new data. |
 
 ## Highlights in numbers
 
-| | HOTA | IDF1 | Vehicles found |
-|---|---|---|---|
-| YOLO11s (COCO) + ByteTrack | 45.1 | 52.6 | 52% |
-| YOLO11s (COCO) + BoT-SORT | 50.8 | 60.6 | 55% |
-| Fine-tuned YOLO11s + tiles + BoT-SORT | **54.3** | **65.0** | **77%** |
+| | HOTA (validation) | HOTA (test) | IDF1 (test) | MOTA (test) |
+|---|---|---|---|---|
+| YOLO11s (COCO) + ByteTrack | 45.1 | 49.0 | 60.8 | 52.0 |
+| YOLO11s (COCO) + BoT-SORT | 50.8 | 55.4 | 70.4 | 55.1 |
+| Fine-tuned YOLO11s + BoT-SORT, tuned | 57.9 | **61.1** | **79.4** | **67.3** |
+| Fine-tuned YOLO11s + tiles + BoT-SORT, tuned | **58.0** | 61.0 | 79.2 | 64.9 |
+
+Validation: 6 VisDrone2019-MOT val sequences (about 40,000 vehicle boxes), used for all decisions.
+Test: 16 VisDrone2019-MOT test-dev sequences (about 126,000 vehicle boxes), used only once at the end.
 
 * **Camera motion compensation is what separates the trackers.** BoT-SORT beats ByteTrack by
   5.7 HOTA. Switching off its global motion compensation brings it back to ByteTrack's level,
   and adding the same compensation to Deep OC-SORT gives that tracker almost the same gain.
 * **Fine-tuning fixes the viewpoint.** In the sequence filmed straight down HOTA goes from 28.5 to 70.9.
-* **Tiling fixes small objects.** In the 4K sequence HOTA rises from 33.0 to 49.1 and ID switches
-  drop from 68 to 3. The cost is about ten times slower detection.
-* **Honest caveat:** MOTA goes *down* with the better detectors. Most of the new "false
-  positives" are real vehicles far away that the dataset does not label (see
-  [below](#why-mota-drops-while-everything-else-improves)).
+* **Tiling fixes small objects, but only in high resolution video.** In the 4K sequence HOTA rises
+  from 33.0 to 49.1 and ID switches drop from 68 to 3. Most test videos are 1360 px wide or less,
+  so there tiling makes no difference while detection gets several times slower.
+* **A better detector needs different tracker settings.** With the default settings MOTA even
+  went *down* after fine-tuning, because the detector also finds distant vehicles nobody labelled
+  and many of them start new tracks. Raising the threshold for new tracks fixes this
+  (validation MOTA 31.9 to 49.8).
+* **The results hold on unseen data.** Every decision was made on the validation videos. On the
+  test videos the same pipeline gains 5.7 HOTA and 12.2 MOTA over the COCO baseline.
+* **Negative result: appearance features (ReID) do not help here.** Two ReID models change HOTA
+  by less than 0.1, because the remaining errors are mostly vehicles the detector misses for a long
+  time, not vehicles that are mixed up.
 
 ## Contents
 
@@ -111,6 +128,9 @@ run takes seconds instead of minutes.
   * [Tiled inference for small vehicles](#tiled-inference-for-small-vehicles)
   * [Fine-tuning on drone images](#fine-tuning-on-drone-images)
   * [Why MOTA drops while everything else improves](#why-mota-drops-while-everything-else-improves)
+  * [Tuning the tracker for the new detector](#tuning-the-tracker-for-the-new-detector)
+  * [Appearance features (ReID) do not help here](#appearance-features-reid-do-not-help-here)
+  * [Results on unseen test videos](#results-on-unseen-test-videos)
 * [Setup](#setup), [data](#data) and [usage](#usage)
 * [Project structure](#project-structure) and [tests](#tests)
 
@@ -120,6 +140,8 @@ Unless stated otherwise: YOLO11s at input size 1280, detector threshold 0.1 (so 
 also get the low-confidence boxes they use to recover vehicles; new tracks still need 0.25),
 default tracker settings of Ultralytics. Evaluated on the six VisDrone2019-MOT validation
 sequences that contain vehicles (uav0000086_00000_v has none), about 40,000 vehicle boxes.
+All decisions below were made on these videos; the [last section](#results-on-unseen-test-videos)
+checks them on the separate test split.
 Speeds are measured on a MacBook Pro with Apple M5 and include reading the images.
 
 ### How the evaluation treats VisDrone
@@ -277,13 +299,98 @@ simply missed them, so it was never punished.
 MOTA counts every such box as an error with the same weight as a missed vehicle. HOTA and IDF1
 weigh detection and association more evenly and both improve. A fair reading is that the
 better detectors are better, and that MOTA on VisDrone partly measures how closely a detector
-matches the annotators' choice of which distant vehicles to label. A higher confidence threshold
-for new tracks would win MOTA back at the cost of recall; it is not tuned here, so all detectors
-are compared under the same settings.
+matches the annotators' choice of which distant vehicles to label. All detectors above use the
+same default tracker settings, so the comparison is fair. The next section shows that a higher
+threshold for starting new tracks wins MOTA back.
 
 The trade-off with ID switches is similar. The fine-tuned model finds more small and partly
 hidden vehicles, which are also the hardest to keep, so the absolute number of switches rises
 slightly (161 to 195 without tiles) while IDF1 improves.
+
+### Tuning the tracker for the new detector
+
+> **In short:** the tracker's default settings were made for a different detector. Starting a new track only for confident boxes removes most short false tracks, raises HOTA, MOTA and IDF1, and cuts the ID switches from 195 to 42.
+
+A tracker uses detector boxes in two ways: to continue existing tracks and to start new ones. By
+default a single box with a confidence of 0.25 is enough to start a new track. The fine-tuned
+detector produces many more boxes than the COCO model (50,689 vs. 32,019 above 0.25 on the
+validation videos), including distant unlabelled vehicles and duplicate boxes, and each of them can
+start a short false track. Raising the thresholds for starting tracks and for the first matching
+round fixes this. Weak boxes down to 0.1 are still used to *continue* tracks, so recall drops only a little.
+
+| Fine-tuned detector, BoT-SORT | HOTA | DetA | AssA | MOTA | IDF1 | ID switches | FP | FN |
+|---|---|---|---|---|---|---|---|---|
+| Default: high 0.25, new track 0.25 | 53.6 | 42.7 | 68.8 | 31.9 | 63.9 | 195 | 15,721 | **11,532** |
+| high 0.25, new track 0.4 | 55.1 | 44.5 | 69.7 | 38.9 | 66.6 | 126 | 12,602 | 11,870 |
+| high 0.25, new track 0.5 | 56.5 | 45.8 | 71.1 | 44.2 | 69.3 | 81 | 10,100 | 12,297 |
+| **high 0.5, new track 0.6** | **57.9** | **46.9** | 72.9 | 49.8 | **71.2** | 42 | 6,838 | 13,353 |
+| high 0.5, new track 0.7 | 57.5 | 46.0 | **73.1** | **50.3** | 70.3 | 38 | 4,913 | 15,065 |
+| high 0.5, new track 0.8 | 54.6 | 41.4 | 72.8 | 46.9 | 65.3 | **25** | **2,080** | 19,287 |
+
+The best setting (high 0.5, new track 0.6) was then used unchanged for everything else. With
+tiles it gives HOTA 58.0 and recall 74%. For the COCO detector the same setting barely changes
+HOTA (50.8 with and without), since that model has far fewer uncertain boxes: tuning matters
+because the detector changed. The setting is passed on the command line, so the tracker YAML
+files stay untouched:
+
+```bash
+python track.py --data-root $D --detections visdrone_1280 --trackers botsort.yaml \
+    --set track_high_thresh=0.5 new_track_thresh=0.6 --suffix _tuned
+```
+
+### Appearance features (ReID) do not help here
+
+> **In short:** teaching the tracker what each car looks like was supposed to help it find cars again after they were hidden. It made no measurable difference, and the reason says something about where the remaining errors are.
+
+BoT-SORT can compare an appearance vector of each vehicle in addition to its position. Two
+encoders were tried on top of the tuned setting: the official Ultralytics ReID model
+`yolo26s-reid` and the ImageNet classifier `yolo11n-cls`, which has seen many cars. A third idea,
+using the backbone of the fine-tuned detector, was dropped because it took about 10 seconds per frame.
+
+| Fine-tuned detector, BoT-SORT, tuned | HOTA | AssA | MOTA | IDF1 | ID switches |
+|---|---|---|---|---|---|
+| Without ReID | 57.9 | 72.9 | 49.8 | 71.2 | 42 |
+| ReID with yolo26s-reid | 57.9 | 72.9 | 49.6 | 71.1 | 42 |
+| ReID with yolo11n-cls | 57.9 | 72.9 | 49.8 | 71.2 | 42 |
+| ReID with yolo11n-cls, looser matching | 57.9 | 72.9 | 49.7 | 71.1 | 42 |
+
+There are three reasons. After tuning there are only 42 ID switches left in about 2,400 frames, so
+there is little to fix. BoT-SORT only uses appearance for candidates that also overlap in position,
+so it cannot bring back a car that reappears somewhere else after a long gap. And many vehicles
+are 15 to 30 px wide; crops that small, enlarged to the encoder's input size, look much alike. The
+remaining association errors are mostly vehicles the detector misses for longer than the track
+buffer, which is a detection problem, not an appearance problem.
+
+ReID can be switched on with `--set with_reid=True model=yolo26s-reid.onnx` (needs `onnxruntime`).
+
+### Results on unseen test videos
+
+> **In short:** every choice above was made on the same six videos. On 16 new videos the improvements hold: HOTA rises from 55.4 to 61.1, MOTA from 55.1 to 67.3.
+
+The VisDrone2019-MOT test-dev split has 17 sequences, 16 of which contain vehicles (about 126,000
+vehicle boxes). None of them was looked at before the final runs. All four detectors were run once,
+with default and with tuned tracker settings, and nothing was changed afterwards.
+
+| Test-dev | HOTA | DetA | AssA | MOTA | IDF1 | ID switches | FP | FN | Vehicles found |
+|---|---|---|---|---|---|---|---|---|---|
+| COCO + ByteTrack | 49.0 | 48.0 | 51.0 | 52.0 | 60.8 | 1,163 | 24,113 | 35,339 | 72% |
+| COCO + BoT-SORT | 55.4 | 50.3 | 62.0 | 55.1 | 70.4 | 412 | 26,168 | 30,141 | 76% |
+| COCO + tiles + BoT-SORT | 56.3 | 50.8 | 63.5 | 53.4 | 71.6 | 378 | 33,538 | 24,863 | 80% |
+| Fine-tuned + BoT-SORT | 57.2 | 51.0 | 65.2 | 53.0 | 72.6 | 568 | 42,742 | **16,027** | **87%** |
+| **Fine-tuned + BoT-SORT, tuned** | **61.1** | **56.4** | 67.2 | **67.3** | **79.4** | 207 | **20,109** | 20,976 | 83% |
+| Fine-tuned + tiles + BoT-SORT, tuned | 61.0 | 55.7 | **67.9** | 64.9 | 79.2 | **189** | 25,752 | 18,335 | 86% |
+
+What carries over and what does not:
+
+* **BoT-SORT vs. ByteTrack** holds (+6.4 HOTA, 65% fewer ID switches).
+* **Fine-tuning plus tuning** holds and is even larger than on validation for MOTA (+12.2) and IDF1 (+9.0).
+* **Tiling** does not help on average. 10 of the 16 test videos are 1360 px wide or less, where a
+  frame needs at most two tiles. It still gives the best result on the only 2.7K test video
+  (HOTA 35.5 to 40.9). Tiling is worth its cost only for high resolution footage.
+* **A weakness of fine-tuning:** in uav0000073_00600_v the only vehicle is a large van filmed from
+  close up and cut off at the image border. The COCO model finds it, the fine-tuned model does not,
+  since VisDrone-DET has few such close views. With 13 boxes this hardly affects the total, but it
+  shows that fine-tuning trades some street-level ability for the drone view.
 
 ## Setup
 
@@ -315,12 +422,15 @@ data/
     VisDrone2019-MOT-val/        tracking benchmark, 7 sequences (about 1.5 GB)
         sequences/<sequence>/0000001.jpg ...
         annotations/<sequence>.txt
+    VisDrone2019-MOT-test-dev/   final test, 17 sequences (about 2.1 GB), same layout
     VisDrone2019-DET-train/      only needed for fine-tuning (6,471 images)
     VisDrone2019-DET-val/        only needed for fine-tuning (548 images)
 ```
 
 Only the four-wheeled vehicle classes are used: car, van, truck and bus. VisDrone-DET contains
 different scenes than the MOT sequences, so fine-tuning never sees the test videos.
+The MOT splits are only on Google Drive and Baidu; if Google Drive reports that the download
+quota is exceeded, adding the file to your own Drive and downloading the copy usually works.
 
 ## Usage
 
@@ -337,6 +447,7 @@ python detect.py --data-root $D --name yolo11s_tiled960 --tile 960
 # 2. Run trackers on the cached boxes; --set overrides tracker settings
 python track.py --data-root $D --detections yolo11s_1280 --trackers bytetrack.yaml botsort.yaml ocsort.yaml
 python track.py --data-root $D --detections yolo11s_1280 --trackers botsort.yaml --set gmc_method=none --suffix _nogmc
+python track.py --data-root $D --detections yolo11s_1280 --trackers botsort.yaml --set with_reid=True model=yolo26s-reid.onnx --suffix _reid
 
 # 3. Score runs with TrackEval (HOTA, MOTA, IDF1)
 python evaluate.py --data-root $D --runs yolo11s_1280_bytetrack yolo11s_1280_botsort
@@ -403,9 +514,11 @@ push with Python 3.10 and 3.12.
 - [x] Detection cache and comparison of six trackers, GMC ablation
 - [x] Tiled inference
 - [x] Fine-tuning the detector on VisDrone-DET
-- [ ] Appearance features (ReID) for re-identifying vehicles after long occlusions
-- [ ] Tuning the track thresholds for the fine-tuned detector
-- [ ] Evaluation on the VisDrone-MOT test-dev split
+- [x] Tuning the track thresholds for the fine-tuned detector
+- [x] Appearance features (ReID), with a negative result
+- [x] Evaluation on the VisDrone-MOT test-dev split
+- [ ] Fine-tuning on the VisDrone-MOT train split (7.5 GB), which has the same kind of video as the test
+- [ ] Choosing tiling automatically from the frame resolution
 
 ## License
 
