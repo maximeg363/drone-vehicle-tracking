@@ -4,18 +4,86 @@
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![License](https://img.shields.io/badge/license-AGPL--3.0-green)
 
-How well do YOLO detectors and multi-object trackers follow vehicles in drone footage, and what
-actually limits them? This project benchmarks six trackers on
-[VisDrone2019-MOT](https://github.com/VisDrone/VisDrone-Dataset), breaks their errors down by
-object size, occlusion and camera motion, and then fixes the two biggest causes it finds:
-small objects (tiled inference) and the top-down viewpoint (fine-tuning on VisDrone-DET).
+A drone films a busy street. Can a computer follow every single car through the video, and
+give each car a number that stays the same from the first frame to the last? This project
+measures how well current methods do that, finds out *why* they fail, and fixes the two biggest
+problems.
 
 <p align="center">
-  <img src="docs/figures/demo.webp" alt="Vehicles tracked with BoT-SORT in a VisDrone sequence" width="800">
-  <br><sub>Fine-tuned YOLO11s with tiled inference and BoT-SORT on uav0000137_00458_v. Each color is one track ID, the line behind each box is its recent path.</sub>
+  <img src="docs/figures/demo.webp" alt="Vehicles tracked in a drone video" width="800">
+  <br><sub>Result of the final pipeline. Every vehicle gets a box with its own number (track ID) and a line showing where it came from. A good tracker keeps the same number on the same car for the whole video.</sub>
 </p>
 
-## Highlights
+## The project in one minute
+
+**The task.** Tracking vehicles works in two steps. A *detector* (here YOLO, a neural network)
+looks at each video frame on its own and draws a box around every vehicle it sees. A *tracker*
+then connects these boxes from frame to frame, so that "car 12" in one frame is still "car 12" in
+the next. Both steps can fail: the detector can miss a car, and the tracker can mix two cars up.
+
+**Why drones are hard.** Detectors are usually trained on photos taken from street level. From a
+drone, cars are tiny (often just 10 to 20 pixels), seen from directly above, and the camera itself
+keeps moving.
+
+**What I did.**
+
+1. Ran six well known trackers on the [VisDrone](https://github.com/VisDrone/VisDrone-Dataset)
+   benchmark (drone videos where humans have drawn a box around every vehicle) and scored them
+   against these human labels.
+2. Broke the errors down to find their causes: Which cars are missed? When do cars get the wrong number?
+3. Fixed the two biggest causes and measured the improvement.
+
+**What I found.**
+
+| Finding | In plain words | Fix | Effect |
+|---|---|---|---|
+| The drone's own movement confuses trackers | When the camera pans, every car seems to jump. Trackers that do not correct for this lose cars. | Use a tracker that estimates the camera movement (BoT-SORT) | 55% fewer mixed up cars than ByteTrack |
+| Small cars are invisible to the detector | A 4K frame is shrunk to a third before detection, so distant cars shrink to a few pixels. | Cut the frame into tiles and enlarge each tile (*tiled inference*) | In the 4K video, found cars rise from 27% to 51% |
+| The detector has never seen a car from above | From street level, cars look very different than from the roof. | Retrain the detector on 6,471 drone images (*fine-tuning*) | In the video filmed straight down, found cars rise from 18% to 94% |
+
+Together, the share of vehicles found rises from 55% to 77%, and the overall tracking score
+(HOTA, see below) from 50.8 to 54.3.
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/figures/topdown_coco.webp" alt="Standard detector on a top-down video" width="420"><br><sub><b>Before:</b> standard detector, trained on street-level photos</sub></td>
+    <td align="center"><img src="docs/figures/topdown_finetuned.webp" alt="Fine-tuned detector on a top-down video" width="420"><br><sub><b>After:</b> the same detector retrained on drone images</sub></td>
+  </tr>
+</table>
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Drone video] --> B["<b>Detector</b><br/>YOLO11 finds vehicles<br/>in each frame"]
+    B --> C["<b>Tracker</b><br/>links boxes over time,<br/>gives each car an ID"]
+    C --> D["<b>Evaluation</b><br/>compare with the<br/>human labels"]
+    D --> E["<b>Error analysis</b><br/>which cars are missed,<br/>when IDs switch"]
+    E -. "fixes: tiling, fine-tuning" .-> B
+```
+
+The detector is the slow part, so its boxes are saved once and every tracker then runs on exactly
+the same boxes. This makes the comparison fair (only the tracker differs) and each extra tracker
+run takes seconds instead of minutes.
+
+### Terms used below
+
+| Term | Meaning |
+|---|---|
+| **Detection** | Finding the vehicles in a single image and drawing a box around each. |
+| **Tracking** | Connecting the boxes over time so each vehicle keeps one ID. |
+| **ID switch** | The tracker gives a car a new number, or swaps the numbers of two cars. |
+| **Recall / vehicles found** | Share of all labelled vehicles that the system finds. |
+| **False positive (FP)** | A box where the labels say there is no vehicle. |
+| **False negative (FN)** | A labelled vehicle that was missed. |
+| **HOTA** | The main score (0 to 100). It rewards finding vehicles *and* keeping their IDs right, in equal parts. Split into **DetA** (detection) and **AssA** (keeping IDs). |
+| **MOTA** | An older score that mostly counts misses and false boxes. |
+| **IDF1** | How long, on average, each vehicle keeps its correct ID. |
+| **GMC** | Global motion compensation: estimating how the whole image moved between two frames, so the tracker can subtract the camera's movement. |
+| **COCO** | A large photo dataset of everyday scenes. Standard YOLO models are trained on it. |
+| **Fine-tuning** | Continuing to train an existing model on new, more specific images. |
+
+## Highlights in numbers
 
 | | HOTA | IDF1 | Vehicles found |
 |---|---|---|---|
@@ -26,9 +94,7 @@ small objects (tiled inference) and the top-down viewpoint (fine-tuning on VisDr
 * **Camera motion compensation is what separates the trackers.** BoT-SORT beats ByteTrack by
   5.7 HOTA. Switching off its global motion compensation brings it back to ByteTrack's level,
   and adding the same compensation to Deep OC-SORT gives that tracker almost the same gain.
-* **Fine-tuning fixes the viewpoint.** A COCO model has hardly seen a car roof. In the sequence
-  filmed straight down it finds 18% of the vehicles; after fine-tuning on drone images, 94%.
-  HOTA in that sequence goes from 28.5 to 70.9.
+* **Fine-tuning fixes the viewpoint.** In the sequence filmed straight down HOTA goes from 28.5 to 70.9.
 * **Tiling fixes small objects.** In the 4K sequence HOTA rises from 33.0 to 49.1 and ID switches
   drop from 68 to 3. The cost is about ten times slower detection.
 * **Honest caveat:** MOTA goes *down* with the better detectors. Most of the new "false
@@ -37,9 +103,7 @@ small objects (tiled inference) and the top-down viewpoint (fine-tuning on VisDr
 
 ## Contents
 
-* [Setup](#setup) and [data](#data)
-* [Usage](#usage)
-* [Results](#results)
+* [Detailed results](#detailed-results)
   * [How the evaluation treats VisDrone](#how-the-evaluation-treats-visdrone)
   * [Tracker comparison](#tracker-comparison)
   * [Why BoT-SORT wins: camera motion](#why-bot-sort-wins-camera-motion)
@@ -47,7 +111,179 @@ small objects (tiled inference) and the top-down viewpoint (fine-tuning on VisDr
   * [Tiled inference for small vehicles](#tiled-inference-for-small-vehicles)
   * [Fine-tuning on drone images](#fine-tuning-on-drone-images)
   * [Why MOTA drops while everything else improves](#why-mota-drops-while-everything-else-improves)
+* [Setup](#setup), [data](#data) and [usage](#usage)
 * [Project structure](#project-structure) and [tests](#tests)
+
+## Detailed results
+
+Unless stated otherwise: YOLO11s at input size 1280, detector threshold 0.1 (so the trackers
+also get the low-confidence boxes they use to recover vehicles; new tracks still need 0.25),
+default tracker settings of Ultralytics. Evaluated on the six VisDrone2019-MOT validation
+sequences that contain vehicles (uav0000086_00000_v has none), about 40,000 vehicle boxes.
+Speeds are measured on a MacBook Pro with Apple M5 and include reading the images.
+
+### How the evaluation treats VisDrone
+
+> **In short:** the system is only judged on cars, vans, trucks and buses, and it is not punished for boxes on tricycles or in areas the annotators left blank.
+
+
+Car, van, truck and bus are merged into one vehicle class, since COCO has no van and there
+are only 11 trucks and buses in the whole split. Tricycles and the "others" category look a lot
+like small vehicles, so a box on one of them is removed instead of being counted as a false
+positive. This is the same distractor rule MOTChallenge uses. Boxes that lie at least half
+inside an ignored region are dropped before scoring, as in the official VisDrone toolkit.
+
+### Tracker comparison
+
+> **In short:** six trackers get exactly the same detector boxes. BoT-SORT is clearly best, and the experiment in the last two rows shows that its camera motion correction is the reason.
+
+
+All trackers get the same cached COCO detections. Appearance features are off for every
+tracker, so this compares motion models and association strategies only.
+
+| Tracker | HOTA | DetA | AssA | MOTA | IDF1 | ID switches | FP | FN |
+|---|---|---|---|---|---|---|---|---|
+| ByteTrack | 45.1 | 36.7 | 56.8 | 36.0 | 52.6 | 360 | 6,046 | 19,384 |
+| OC-SORT | 44.6 | 36.2 | 56.2 | 36.8 | 51.6 | 416 | 4,895 | 20,148 |
+| Deep OC-SORT | 44.8 | 35.8 | 57.4 | 37.5 | 52.2 | 387 | **4,221** | 20,579 |
+| FastTrack | 45.1 | 37.0 | 56.5 | 36.0 | 52.9 | 341 | 6,476 | 18,973 |
+| **BoT-SORT** | **50.8** | **38.8** | **67.8** | 37.2 | **60.6** | **161** | 7,174 | **17,957** |
+| BoT-SORT without GMC | 45.6 | 37.3 | 57.3 | 36.5 | 52.6 | 353 | 6,076 | 19,164 |
+| Deep OC-SORT with GMC | 49.3 | 37.3 | 66.3 | **38.6** | 59.4 | 255 | 4,693 | 19,778 |
+
+Detection accuracy (DetA) is almost the same for all of them. The difference is in association
+(AssA). The ablation in the last two rows shows where it comes from: global motion
+compensation (GMC). Without it, BoT-SORT is no better than ByteTrack. With it, Deep OC-SORT
+gains 4.5 HOTA. A longer track buffer (60 instead of 30 frames) changes nothing.
+
+### Why BoT-SORT wins: camera motion
+
+> **In short:** trackers guess where each car will be in the next frame. When the drone turns, every car appears to jump and the guess is wrong, unless the tracker subtracts the camera's own movement.
+
+
+Every tracker here predicts each box with a Kalman filter. A panning drone moves every object
+in the image at once, so the prediction lands next to the vehicle and the track is lost.
+BoT-SORT estimates this global motion with sparse optical flow and shifts all predictions
+before matching. Splitting the ID switches by how much the whole image moves shows the effect:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/switches_by_motion_dark.png">
+  <img src="docs/figures/switches_by_motion_light.png" alt="ID switches per 100 frames by camera motion" width="600">
+</picture>
+
+With a still camera both trackers behave about the same. When the drone pans, ByteTrack loses
+track much more often (43 vs. 11 switches per 100 frames).
+
+### The detector is the bottleneck
+
+> **In short:** the tracker can only follow cars the detector finds, and the standard detector misses almost half of them: mostly small, hidden, or seen straight from above.
+
+
+With COCO weights almost half of all vehicles are never detected. When YOLO does fire it is
+mostly right (precision around 75%), so the problem is recall.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/recall_by_size_dark.png">
+  <img src="docs/figures/recall_by_size_light.png" alt="Recall by object size" width="600">
+</picture>
+
+Size matters most. Vehicles smaller than 24 px at inference size make up 27% of the ground
+truth, and fewer than one in five of them is found. In the 4K sequence uav0000268_05773_v the
+image is shrunk by a factor of three before detection, and recall drops to 27%. Occlusion has a
+similar effect: 71% of fully visible vehicles are found, 51% of partly occluded ones and only 8%
+of heavily occluded ones.
+
+Viewpoint is the other big factor. uav0000305_00000_v is filmed straight down, and even though
+the cars there are large (median width over 60 px), only 18% of them are detected. The vehicles
+the COCO model does pick up in that sequence sit at the image border, where they are seen
+slightly from the side. A larger input size (1920 instead of 1280) does not help there at all
+(18% to 17%), which points to the viewpoint and not the object size.
+
+These findings lead to two fixes: tiled inference for small objects and fine-tuning for the viewpoint.
+
+### Tiled inference for small vehicles
+
+> **In short:** instead of shrinking the whole 4K frame, cut it into pieces, enlarge each piece and detect cars in every piece. Tiny cars become visible, at the cost of speed.
+
+
+A simply larger input size helps only a little: at 1920 px HOTA rises by 0.3, because recall for
+small vehicles goes up but so do false positives. Tiled inference, as in
+[SAHI](https://github.com/obss/sahi), goes further. The frame is cut into overlapping 960 px
+tiles, and each tile is enlarged to 1280 px before detection. A car that is 12 px wide after a 4K
+frame is shrunk to 1280 px becomes about 48 px wide. The full frame is detected as well, so large
+vehicles that span several tiles are still found. Boxes cut off by an inner tile edge are dropped,
+and the rest are merged with non-maximum suppression ([`tracking/detection.py`](tracking/detection.py)).
+Detection speeds for tiles were measured with the fine-tuned weights, which have the same architecture.
+
+| BoT-SORT with COCO weights | HOTA | DetA | AssA | MOTA | IDF1 | ID switches | FP | FN | Detection FPS |
+|---|---|---|---|---|---|---|---|---|---|
+| Full frame, 1280 | 50.8 | 38.8 | 67.8 | **37.2** | 60.6 | 161 | **7,174** | 17,957 | **27 to 38** |
+| Full frame, 1920 | 51.1 | 40.8 | 65.7 | 34.9 | 60.9 | 225 | 10,908 | 15,075 | 12 to 15 |
+| Full frame + 960 px tiles | **53.4** | **41.9** | **69.8** | 34.8 | **65.1** | **114** | 12,545 | **13,619** | 1.4 to 10 |
+
+The gain depends on the resolution. In the 4K sequence HOTA jumps from 33.0 to 49.1, recall from
+27% to 51% and ID switches drop from 68 to 3. In the sequences around 1344 px wide a frame needs only
+two tiles and little changes. In the 2.7K sequence uav0000117_02622_v the tiles find many
+vehicles that are not labelled and MOTA drops from 51.5 to 18.2. Tiling also costs time: a 4K
+frame needs 15 tiles, and detection slows from 27 to 1.4 frames per second.
+
+### Fine-tuning on drone images
+
+> **In short:** the detector was retrained on drone photos so it learns what cars look like from above. It now finds 71% of vehicles instead of 55%, and 77% together with tiling.
+
+
+[`prepare_detection_data.py`](prepare_detection_data.py) converts VisDrone-DET into a YOLO
+dataset with the four vehicle classes (6,471 training images, 188,623 boxes). Ignored regions
+contain vehicles nobody labelled, so they are filled with the mean image color instead of being
+used as background. [`train_detector.py`](train_detector.py) fine-tunes the COCO weights for
+12 epochs at 1280 px with vertical flips (from above, a flipped car still looks like a car) and
+mosaic switched off for the last 3 epochs. Training took 5.7 hours on the M5.
+
+On VisDrone-DET val the model reaches **mAP50 0.632** and mAP50-95 0.451 (car 0.869, bus 0.681,
+van 0.541, truck 0.435). Vans and trucks are the hard classes, since from above they look alike.
+For tracking all four are merged into one class anyway.
+
+| BoT-SORT | HOTA | DetA | AssA | MOTA | IDF1 | ID switches | FP | FN | Vehicles found |
+|---|---|---|---|---|---|---|---|---|---|
+| COCO | 50.8 | 38.8 | 67.8 | **37.2** | 60.6 | 161 | **7,174** | 17,957 | 55% |
+| COCO + tiles | 53.4 | 41.9 | **69.8** | 34.8 | **65.1** | **114** | 12,545 | 13,619 | 66% |
+| Fine-tuned | 53.6 | 42.7 | 68.8 | 31.9 | 63.9 | 195 | 15,721 | 11,532 | 71% |
+| Fine-tuned + tiles | **54.3** | **44.2** | 68.5 | 31.3 | 65.0 | 140 | 18,304 | **9,228** | **77%** |
+
+With ByteTrack the fine-tuned detector helps in the same way (HOTA 45.1 to 48.1, with tiles 50.0).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/detectors_recall_by_size_dark.png">
+  <img src="docs/figures/detectors_recall_by_size_light.png" alt="Recall by object size for COCO and fine-tuned detectors, with and without tiles" width="600">
+</picture>
+
+The two fixes complement each other. Fine-tuning lifts recall for every vehicle of normal size
+(24 px and up) to between 82% and 97%, but does nothing for the tiniest ones. Tiling is what finds
+those. Heavily occluded vehicles benefit as well: recall rises from 8% to 27%.
+
+The before and after animation at the [top of this page](#the-project-in-one-minute) shows the top-down sequence.
+
+### Why MOTA drops while everything else improves
+
+> **In short:** the better detector also finds distant cars nobody labelled. The MOTA score counts these as mistakes, so it goes down even though the detector got better.
+
+
+Recall goes from 55% to 77% and false negatives are almost halved, yet the number of false
+positives more than doubles and MOTA falls by six points. Drawing the unmatched boxes on sample
+frames of the affected sequences shows why: most of them sit on real vehicles far away near the horizon, which the
+VisDrone-MOT annotators did not label and did not mark as ignored either. The COCO model
+simply missed them, so it was never punished.
+
+MOTA counts every such box as an error with the same weight as a missed vehicle. HOTA and IDF1
+weigh detection and association more evenly and both improve. A fair reading is that the
+better detectors are better, and that MOTA on VisDrone partly measures how closely a detector
+matches the annotators' choice of which distant vehicles to label. A higher confidence threshold
+for new tracks would win MOTA back at the cost of recall; it is not tuned here, so all detectors
+are compared under the same settings.
+
+The trade-off with ID switches is similar. The fine-tuned model finds more small and partly
+hidden vehicles, which are also the hardest to keep, so the absolute number of switches rises
+slightly (161 to 195 without tiles) while IDF1 improves.
 
 ## Setup
 
@@ -123,163 +359,6 @@ python detect.py --data-root $D --name visdrone_1280 --model runs/detect/yolo11s
 Other tools: `inspect_data.py` prints an overview of the sequences, `render_ground_truth.py`
 renders the ground truth as a video, and `run_tracking.py` runs detector and tracker end to end
 and can save a video of the result.
-
-## Results
-
-Unless stated otherwise: YOLO11s at input size 1280, detector threshold 0.1 (so the trackers
-also get the low-confidence boxes they use to recover vehicles; new tracks still need 0.25),
-default tracker settings of Ultralytics. Evaluated on the six VisDrone2019-MOT validation
-sequences that contain vehicles (uav0000086_00000_v has none), about 40,000 vehicle boxes.
-Speeds are measured on a MacBook Pro with Apple M5 and include reading the images.
-
-### How the evaluation treats VisDrone
-
-Car, van, truck and bus are merged into one vehicle class, since COCO has no van and there
-are only 11 trucks and buses in the whole split. Tricycles and the "others" category look a lot
-like small vehicles, so a box on one of them is removed instead of being counted as a false
-positive. This is the same distractor rule MOTChallenge uses. Boxes that lie at least half
-inside an ignored region are dropped before scoring, as in the official VisDrone toolkit.
-
-### Tracker comparison
-
-All trackers get the same cached COCO detections. Appearance features are off for every
-tracker, so this compares motion models and association strategies only.
-
-| Tracker | HOTA | DetA | AssA | MOTA | IDF1 | ID switches | FP | FN |
-|---|---|---|---|---|---|---|---|---|
-| ByteTrack | 45.1 | 36.7 | 56.8 | 36.0 | 52.6 | 360 | 6,046 | 19,384 |
-| OC-SORT | 44.6 | 36.2 | 56.2 | 36.8 | 51.6 | 416 | 4,895 | 20,148 |
-| Deep OC-SORT | 44.8 | 35.8 | 57.4 | 37.5 | 52.2 | 387 | **4,221** | 20,579 |
-| FastTrack | 45.1 | 37.0 | 56.5 | 36.0 | 52.9 | 341 | 6,476 | 18,973 |
-| **BoT-SORT** | **50.8** | **38.8** | **67.8** | 37.2 | **60.6** | **161** | 7,174 | **17,957** |
-| BoT-SORT without GMC | 45.6 | 37.3 | 57.3 | 36.5 | 52.6 | 353 | 6,076 | 19,164 |
-| Deep OC-SORT with GMC | 49.3 | 37.3 | 66.3 | **38.6** | 59.4 | 255 | 4,693 | 19,778 |
-
-Detection accuracy (DetA) is almost the same for all of them. The difference is in association
-(AssA). The ablation in the last two rows shows where it comes from: global motion
-compensation (GMC). Without it, BoT-SORT is no better than ByteTrack. With it, Deep OC-SORT
-gains 4.5 HOTA. A longer track buffer (60 instead of 30 frames) changes nothing.
-
-### Why BoT-SORT wins: camera motion
-
-Every tracker here predicts each box with a Kalman filter. A panning drone moves every object
-in the image at once, so the prediction lands next to the vehicle and the track is lost.
-BoT-SORT estimates this global motion with sparse optical flow and shifts all predictions
-before matching. Splitting the ID switches by how much the whole image moves shows the effect:
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/switches_by_motion_dark.png">
-  <img src="docs/figures/switches_by_motion_light.png" alt="ID switches per 100 frames by camera motion" width="600">
-</picture>
-
-With a still camera both trackers behave about the same. When the drone pans, ByteTrack loses
-track much more often (43 vs. 11 switches per 100 frames).
-
-### The detector is the bottleneck
-
-With COCO weights almost half of all vehicles are never detected. When YOLO does fire it is
-mostly right (precision around 75%), so the problem is recall.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/recall_by_size_dark.png">
-  <img src="docs/figures/recall_by_size_light.png" alt="Recall by object size" width="600">
-</picture>
-
-Size matters most. Vehicles smaller than 24 px at inference size make up 27% of the ground
-truth, and fewer than one in five of them is found. In the 4K sequence uav0000268_05773_v the
-image is shrunk by a factor of three before detection, and recall drops to 27%. Occlusion has a
-similar effect: 71% of fully visible vehicles are found, 51% of partly occluded ones and only 8%
-of heavily occluded ones.
-
-Viewpoint is the other big factor. uav0000305_00000_v is filmed straight down, and even though
-the cars there are large (median width over 60 px), only 18% of them are detected. The vehicles
-the COCO model does pick up in that sequence sit at the image border, where they are seen
-slightly from the side. A larger input size (1920 instead of 1280) does not help there at all
-(18% to 17%), which points to the viewpoint and not the object size.
-
-These findings lead to two fixes: tiled inference for small objects and fine-tuning for the viewpoint.
-
-### Tiled inference for small vehicles
-
-A simply larger input size helps only a little: at 1920 px HOTA rises by 0.3, because recall for
-small vehicles goes up but so do false positives. Tiled inference, as in
-[SAHI](https://github.com/obss/sahi), goes further. The frame is cut into overlapping 960 px
-tiles, and each tile is enlarged to 1280 px before detection. A car that is 12 px wide after a 4K
-frame is shrunk to 1280 px becomes about 48 px wide. The full frame is detected as well, so large
-vehicles that span several tiles are still found. Boxes cut off by an inner tile edge are dropped,
-and the rest are merged with non-maximum suppression ([`tracking/detection.py`](tracking/detection.py)).
-Detection speeds for tiles were measured with the fine-tuned weights, which have the same architecture.
-
-| BoT-SORT with COCO weights | HOTA | DetA | AssA | MOTA | IDF1 | ID switches | FP | FN | Detection FPS |
-|---|---|---|---|---|---|---|---|---|---|
-| Full frame, 1280 | 50.8 | 38.8 | 67.8 | **37.2** | 60.6 | 161 | **7,174** | 17,957 | **27 to 38** |
-| Full frame, 1920 | 51.1 | 40.8 | 65.7 | 34.9 | 60.9 | 225 | 10,908 | 15,075 | 12 to 15 |
-| Full frame + 960 px tiles | **53.4** | **41.9** | **69.8** | 34.8 | **65.1** | **114** | 12,545 | **13,619** | 1.4 to 10 |
-
-The gain depends on the resolution. In the 4K sequence HOTA jumps from 33.0 to 49.1, recall from
-27% to 51% and ID switches drop from 68 to 3. In the sequences around 1344 px wide a frame needs only
-two tiles and little changes. In the 2.7K sequence uav0000117_02622_v the tiles find many
-vehicles that are not labelled and MOTA drops from 51.5 to 18.2. Tiling also costs time: a 4K
-frame needs 15 tiles, and detection slows from 27 to 1.4 frames per second.
-
-### Fine-tuning on drone images
-
-[`prepare_detection_data.py`](prepare_detection_data.py) converts VisDrone-DET into a YOLO
-dataset with the four vehicle classes (6,471 training images, 188,623 boxes). Ignored regions
-contain vehicles nobody labelled, so they are filled with the mean image color instead of being
-used as background. [`train_detector.py`](train_detector.py) fine-tunes the COCO weights for
-12 epochs at 1280 px with vertical flips (from above, a flipped car still looks like a car) and
-mosaic switched off for the last 3 epochs. Training took 5.7 hours on the M5.
-
-On VisDrone-DET val the model reaches **mAP50 0.632** and mAP50-95 0.451 (car 0.869, bus 0.681,
-van 0.541, truck 0.435). Vans and trucks are the hard classes, since from above they look alike.
-For tracking all four are merged into one class anyway.
-
-| BoT-SORT | HOTA | DetA | AssA | MOTA | IDF1 | ID switches | FP | FN | Vehicles found |
-|---|---|---|---|---|---|---|---|---|---|
-| COCO | 50.8 | 38.8 | 67.8 | **37.2** | 60.6 | 161 | **7,174** | 17,957 | 55% |
-| COCO + tiles | 53.4 | 41.9 | **69.8** | 34.8 | **65.1** | **114** | 12,545 | 13,619 | 66% |
-| Fine-tuned | 53.6 | 42.7 | 68.8 | 31.9 | 63.9 | 195 | 15,721 | 11,532 | 71% |
-| Fine-tuned + tiles | **54.3** | **44.2** | 68.5 | 31.3 | 65.0 | 140 | 18,304 | **9,228** | **77%** |
-
-With ByteTrack the fine-tuned detector helps in the same way (HOTA 45.1 to 48.1, with tiles 50.0).
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/detectors_recall_by_size_dark.png">
-  <img src="docs/figures/detectors_recall_by_size_light.png" alt="Recall by object size for COCO and fine-tuned detectors, with and without tiles" width="600">
-</picture>
-
-The two fixes complement each other. Fine-tuning lifts recall for every vehicle of normal size
-(24 px and up) to between 82% and 97%, but does nothing for the tiniest ones. Tiling is what finds
-those. Heavily occluded vehicles benefit as well: recall rises from 8% to 27%.
-
-The top-down sequence shows the effect of fine-tuning most clearly:
-
-<table>
-  <tr>
-    <td align="center"><img src="docs/figures/topdown_coco.webp" alt="COCO model on the top-down sequence" width="420"><br><sub>COCO weights: 18% found, HOTA 28.5</sub></td>
-    <td align="center"><img src="docs/figures/topdown_finetuned.webp" alt="Fine-tuned model on the top-down sequence" width="420"><br><sub>Fine-tuned: 94% found, HOTA 70.9</sub></td>
-  </tr>
-</table>
-
-### Why MOTA drops while everything else improves
-
-Recall goes from 55% to 77% and false negatives are almost halved, yet the number of false
-positives more than doubles and MOTA falls by six points. Drawing the unmatched boxes on sample
-frames of the affected sequences shows why: most of them sit on real vehicles far away near the horizon, which the
-VisDrone-MOT annotators did not label and did not mark as ignored either. The COCO model
-simply missed them, so it was never punished.
-
-MOTA counts every such box as an error with the same weight as a missed vehicle. HOTA and IDF1
-weigh detection and association more evenly and both improve. A fair reading is that the
-better detectors are better, and that MOTA on VisDrone partly measures how closely a detector
-matches the annotators' choice of which distant vehicles to label. A higher confidence threshold
-for new tracks would win MOTA back at the cost of recall; it is not tuned here, so all detectors
-are compared under the same settings.
-
-The trade-off with ID switches is similar. The fine-tuned model finds more small and partly
-hidden vehicles, which are also the hardest to keep, so the absolute number of switches rises
-slightly (161 to 195 without tiles) while IDF1 improves.
 
 ## Project structure
 
