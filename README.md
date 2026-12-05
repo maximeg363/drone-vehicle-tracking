@@ -507,19 +507,6 @@ MOTChallenge writer, matching and ID switch detection, the tile grid and NMS mer
 VisDrone-DET conversion. They need no GPU, no model weights and no dataset, and run on every
 push with Python 3.10 and 3.12.
 
-## Roadmap
-
-- [x] Tracking pipeline with ByteTrack and BoT-SORT, evaluation with TrackEval
-- [x] Failure analysis by object size, occlusion and camera motion
-- [x] Detection cache and comparison of six trackers, GMC ablation
-- [x] Tiled inference
-- [x] Fine-tuning the detector on VisDrone-DET
-- [x] Tuning the track thresholds for the fine-tuned detector
-- [x] Appearance features (ReID), with a negative result
-- [x] Evaluation on the VisDrone-MOT test-dev split
-- [ ] Fine-tuning on the VisDrone-MOT train split (7.5 GB), which has the same kind of video as the test
-- [ ] Choosing tiling automatically from the frame resolution
-
 ## License
 
 AGPL-3.0, since the project builds on Ultralytics, which is licensed under AGPL-3.0.
